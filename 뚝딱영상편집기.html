@@ -355,12 +355,23 @@ function autosave(){clearTimeout(saveTimer);saveTimer=setTimeout(async()=>{saveT
   try{await idb("proj","readwrite",s=>s.put(JSON.stringify(P),"now"));if(!saveBroken)$("saved").textContent="자동 저장됨"}catch{saveFail()}},400)}
 async function storeMedia(m){
   if(second)return;
+  navigator.storage?.persist?.().catch(()=>{}); // 브라우저가 공간을 정리할 때 작업을 지우지 않게 요청
   try{await idb("media","readwrite",s=>s.put({id:m.id,name:m.name,type:m.type,blob:m.blob||null,builtin:m.builtin||null}));
     if(m.blob&&m.url){const c=await idb("media","readonly",s=>s.get(m.id));if(c?.blob){m.blob=c.blob;m.url=URL.createObjectURL(c.blob)}} // 원본을 옮기거나 지워도 계속 쓸 수 있게 보관본 사용
   }catch{saveFail()}}
 // 창을 두 개 열면 서로의 자동 저장을 덮어쓰므로 먼저 연 창만 저장
 let second=false;
 const lockReady=navigator.locks?new Promise(ok=>{navigator.locks.request("ttukttak",{ifAvailable:true},l=>{second=!l;ok();return l?new Promise(()=>{}):undefined}).catch(ok)}):Promise.resolve();
+function repair(p){
+  const num=(v,d)=>Number.isFinite(v)?v:d,q=blank();
+  if(["16:9","9:16","1:1"].includes(p.ratio))q.ratio=p.ratio;
+  for(const c of p.clips||[]){const m=media.get(c?.mediaId);if(!m||m.type==="audio")continue;
+    const d=newClip(m),n={...d,...c,type:m.type},lim=m.type==="image"?60:m.dur;
+    n.in=clamp(num(c.in,0),0,Math.max(0,lim-.2));n.out=clamp(num(c.out,d.out),n.in+.1,lim);n.speed=clamp(num(c.speed,1),.25,4);n.volume=clamp(num(c.volume,1),0,2);n.bright=clamp(num(c.bright,100),50,150);
+    if(!FILTERS[n.filter])n.filter="none";q.clips.push(n)}
+  for(const x of p.texts||[])if(x&&num(x.end,0)>num(x.start,0))q.texts.push({...x,id:x.id||uid(),text:String(x.text??""),x:num(x.x,.5),y:num(x.y,.5),size:num(x.size,6),font:FONTS[x.font]?x.font:"gothic"});
+  if(media.get(p.music?.mediaId)?.buf)q.music={mediaId:p.music.mediaId,volume:clamp(num(p.music.volume,.5),0,1),offset:Math.max(0,num(p.music.offset,0)),fade:p.music.fade!==false};
+  return q}
 async function resume(){
   fresh=false;$("oldNote").hidden=true;
   try{
@@ -368,9 +379,8 @@ async function resume(){
     const p=JSON.parse(j);$("bResume").disabled=true;$("bResume").textContent="불러오는 중…";
     for(const r of list)if(!media.has(r.id))try{await loadMedia(r)}catch{}
     const n=p.clips.length;
-    p.clips=p.clips.filter(c=>media.has(c.mediaId));if(p.music&&!media.has(p.music.mediaId))p.music=null;
-    P=p;hist=[JSON.stringify(P)];hi=0;T=0;fit();renderAll();
-    if(p.clips.length<n)toast("파일 일부를 다시 읽지 못해 빠졌어요. 그 파일을 다시 넣어 주세요.")
+    P=repair(p);hist=[JSON.stringify(P)];hi=0;T=0;fit();renderAll();
+    if(P.clips.length<n)toast("파일 일부를 다시 읽지 못해 빠졌어요. 그 파일을 다시 넣어 주세요.")
   }catch{toast("지난 작업을 불러오지 못했어요. 새로 시작해 주세요.")}
   $("bResume").hidden=true}
 
@@ -491,7 +501,11 @@ for(let i=0;i<4;i++){
   const gain=AC.createGain();AC.createMediaElementSource(v).connect(gain).connect(master);
   const e={v,gain,want:null,ok:false};pool.push(e);
   v.addEventListener("seeked",()=>{if(e.want!=null){const w=e.want;e.want=null;place(e,w,.02)}if(!playing)draw()});
-  v.addEventListener("loadeddata",()=>{if(!playing)draw()})}
+  v.addEventListener("loadeddata",()=>{if(!playing)draw()});
+  v.addEventListener("error",()=>{const id=[...els].find(([,x])=>x===e)?.[0],c=P.clips.find(c=>c.id===id);if(!c||!v.getAttribute("src"))return;
+    const name=media.get(c.mediaId)?.name||"영상";
+    if(exporting)failExport(`"${name}"을(를) 읽지 못해 저장을 멈췄어요. 그 조각을 지우고 파일을 다시 넣어 주세요.`);
+    else{pause();toast(`"${name}"을(를) 읽지 못했어요. 그 조각을 지우고 파일을 다시 넣어 주세요.`,null,null,9000)}})}
 const allPool=[...pool];
 function unlock(){for(const e of allPool)if(!e.ok){e.ok=true;
   if(!e.v.getAttribute("src"))e.v.load();else if(e.v.paused){e.v.play().catch(()=>{});e.v.pause()}}}
@@ -522,8 +536,8 @@ function update(){
 // 저장 중에는 창이 가려져도 느려지지 않도록 별도 타이머(Worker)로 시계를 돌림
 let clock=null;
 function nextTick(){if(!exporting)requestAnimationFrame(tick)}
-function startClock(){const u=URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),1000/30)"],{type:"text/javascript"}));
-  clock=new Worker(u);clock.onmessage=()=>{try{if(exporting&&playing)tick(performance.now());else if(exporting&&rec&&!expWait)draw();frameTrack?.requestFrame?.()}catch(e){console.error(e);failExport()}}}
+function startClock(){clock?.terminate();const u=URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),1000/30)"],{type:"text/javascript"}));
+  clock=new Worker(u);clock.onmessage=()=>{try{if(exporting&&playing)tick(performance.now());else if(exporting&&!expWait)draw();frameTrack?.requestFrame?.()}catch(e){console.error(e);failExport()}}}
 function stopClock(){clock?.terminate();clock=null;frameTrack=null}
 let frameTrack=null,lastNow=0,stall=0,warm=true,warmAt=null; // warm: 재생을 누른 뒤 영상이 실제로 움직이기 시작했는지
 function tick(now){
@@ -825,7 +839,7 @@ function grabClip(ev,c){
     if(to!==i){const re=anchor();P.clips.splice(i,1);P.clips.splice(to,0,c);re();T=startOf(to)+.001}commit()})}
 function trim(ev,c,side){
   if(ev.button||exporting)return;ev.stopPropagation();pause();
-  const i=P.clips.indexOf(c),a=c.in,b=c.out,s=startOf(i),lim=c.type==="image"?60:media.get(c.mediaId).dur,min=.2*c.speed,re=anchor();
+  const i=P.clips.indexOf(c),a=c.in,b=c.out,s=startOf(i),lim=c.type==="image"?60:media.get(c.mediaId).dur,min=Math.min(.2*c.speed,b-a),re=anchor();
   dragOn(ev,dx=>{const d=dx/pps*c.speed;
     if(side==="in"){
       if(c.type==="image")c.out=clamp(b-d,min,60);else c.in=clamp(a+d,0,b-min);
@@ -839,7 +853,7 @@ function grabText(ev,x){
   dragOn(ev,dx=>{x.start=clamp(a+dx/pps,0,Math.max(0,total()-l));x.end=x.start+l;T=x.start;update();draw();renderTimeline()},moved=>moved?commit():seek(t))}
 function textEdge(ev,x,side){
   if(ev.button||exporting)return;ev.stopPropagation();pause();const o=x[side];
-  dragOn(ev,dx=>{if(side==="start"){x.start=clamp(o+dx/pps,0,x.end-.3);T=x.start}else{x.end=clamp(o+dx/pps,x.start+.3,Math.max(total(),x.start+.3));T=x.end-.05}update();draw();renderTimeline()},()=>commit())}
+  dragOn(ev,dx=>{if(side==="start"){x.start=clamp(o+dx/pps,0,Math.max(0,x.end-.3));T=x.start}else{x.end=clamp(o+dx/pps,x.start+.3,Math.max(total(),x.start+.3));T=x.end-.05}update();draw();renderTimeline()},()=>commit())}
 
 function renderHead(follow){
   const x=LB+T*pps;$("ph").style.left=$("phk").style.left=x+"px";$("tNow").textContent=fmt(T);$("tAll").textContent=fmt(total());
@@ -884,6 +898,12 @@ function openExport(){
   pause();page(1);if(!$("nameIn").value){const d=new Date();$("nameIn").value=`내 영상 ${d.getMonth()+1}월 ${d.getDate()}일`}
   $("eInfo").textContent=MIME?`길이 ${short(total())} 영상을 ${EXT.toUpperCase()} 파일로 저장해요.`:"이 브라우저에서는 저장할 수 없어요. 크롬이나 엣지로 열어 주세요.";
   $("bGo").disabled=!MIME;$("dExp").showModal()}
+// 동영상 압축기는 처음 켜질 때 몇 초가 걸리고 그동안의 화면을 버리므로, 결과가 나올 때까지 버리는 녹화를 먼저 함
+async function warmEncoder(q){
+  let r;const st=cv.captureStream(0),tk=st.getVideoTracks()[0];frameTrack=tk;
+  try{await new Promise(ok=>{setTimeout(ok,8000);r=new MediaRecorder(st,{mimeType:MIME,videoBitsPerSecond:q===1080?12e6:6e6});
+    r.ondataavailable=e=>{if(e.data.size>0)ok()};r.onerror=ok;r.start(100)})}catch(e){console.warn(e)}
+  if(r&&r.state!=="inactive"){r.ondataavailable=r.onerror=null;r.stop()}tk.stop();if(frameTrack===tk)frameTrack=null}
 let expId=0,wake=null;
 async function startExport(){
   const me=++expId;
@@ -894,7 +914,8 @@ async function startExport(){
     const c=P.clips[0];if(c.type==="video"){const v=elOf(c).v,t0=performance.now();while((v.readyState<3||v.seeking)&&performance.now()-t0<10000)await new Promise(r=>setTimeout(r,50))}
     if(!exporting||me!==expId)return;
     draw();
-    const st=cv.captureStream(0);frameTrack=st.getVideoTracks()[0];startClock();st.addTrack(recDest.stream.getAudioTracks()[0]);
+    startClock();await warmEncoder(q);if(!exporting||me!==expId)return;
+    const st=cv.captureStream(0);frameTrack=st.getVideoTracks()[0];st.addTrack(recDest.stream.getAudioTracks()[0]);
     chunks=[];rec=new MediaRecorder(st,{mimeType:MIME,videoBitsPerSecond:q===1080?12e6:6e6,audioBitsPerSecond:192e3});
     rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
     rec.onerror=failExport;
@@ -903,7 +924,7 @@ async function startExport(){
   }catch(e){if(me!==expId)return;console.error(e);endExport();$("dExp").close();toast("저장을 시작하지 못했어요. [보통 (720p)]로 다시 해 보세요.",null,null,9000)}}
 setInterval(()=>{if(!exporting||!rec)return;const p=T/total();$("ePr").value=p;$("eTxt").textContent=`${Math.floor(p*100)}% · 약 ${Math.ceil(total()-T)}초 남았어요`},250);
 function endExport(){exporting=false;stopClock();wake?.release().catch(()=>{});wake=null;expWait=false;const r=rec;rec=null;if(r&&r.state!=="inactive"){r.onstop=null;r.stop()}speaker.gain.value=1;try{pause()}catch(e){console.error(e)}playing=false;T=0;try{renderAll()}catch(e){console.error(e)}}
-function failExport(){endExport();$("dExp").close();toast("저장하다가 문제가 생겼어요. [보통 (720p)]로 다시 해 보세요.",null,null,9000)}
+function failExport(msg){endExport();$("dExp").close();toast(typeof msg==="string"?msg:"저장하다가 문제가 생겼어요. [보통 (720p)]로 다시 해 보세요.",null,null,9000)}
 function finishExport(){
   playing=false;stopMusic();for(const e of els.values())e.v.pause();const r=rec;
   setTimeout(()=>{if(rec!==r||!r)return;

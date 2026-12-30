@@ -21,6 +21,8 @@
 - `tick()`: 재생 시계. 평소에는 requestAnimationFrame, 저장 중에는 Worker 타이머를 쓴다. 창이 가려지면 rAF가 초당 1회로 느려지기 때문이다.
 - `tint()` / `colorMatrix()`: 캔버스 필터가 없는 사파리용 WebGL 대체.
 - 저장: `startExport()` → canvas `captureStream(0)` + `requestFrame()` + MediaRecorder. 실시간으로 녹화하므로 영상 길이만큼 걸린다.
+- `warmEncoder()`: 본 녹화 전에 버리는 녹화를 먼저 한다. 압축기가 처음 켜지는 동안의 프레임은 버려지므로 빼면 첫 저장의 앞부분이 깨진다.
+- `repair()`: 자동 저장된 작업을 열 때 잘못된 값을 바로잡는다. 상태에 항목을 추가하면 여기도 맞춘다.
 - 자동 저장: IndexedDB `ttukttak`. Web Locks로 먼저 연 창만 저장한다(`second`).
 - `exclusive()`: 파일 읽기처럼 겹치면 안 되는 작업을 감싼다.
 
