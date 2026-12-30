@@ -107,7 +107,7 @@ footer{min-width:0;background:var(--panel)}
 .zoom{display:flex;gap:8px;align-items:center;color:var(--sub)}
 .zoom button{color:var(--ink)}
 .zoom input{width:120px}
-#tl{background:#151619;overflow:auto;height:262px;position:relative;user-select:none;scrollbar-width:thin;scrollbar-color:#4a4c54 transparent}
+#tl{background:#151619;overflow:auto;height:clamp(206px,34vh,320px);position:relative;user-select:none;scrollbar-width:thin;scrollbar-color:#4a4c54 transparent}
 #in{position:relative;min-width:100%;min-height:100%;display:flex;flex-direction:column}
 .tr{display:flex;position:relative}
 .tr .lb{position:sticky;left:0;z-index:6;width:66px;flex:none;background:var(--panel);display:flex;align-items:center;gap:6px;padding-left:9px;font-size:12px;border-right:1px solid var(--line);border-bottom:1px solid #0f1012}
@@ -156,6 +156,7 @@ dt{font-weight:600}dd{margin:0;color:var(--sub)}
 #toast{position:fixed;left:50%;top:56px;transform:translateX(-50%);background:#3a3c43;color:#fff;border-radius:4px;padding:9px 14px;z-index:50;display:flex;gap:12px;align-items:center;max-width:90vw;box-shadow:0 4px 18px #0008}
 #toast button{background:#fff;color:#1c1d20;padding:4px 10px;font-weight:600}
 body.over::after{content:"여기에 놓으면 추가돼요";position:fixed;inset:0;background:#16264dd9;color:#fff;font-size:24px;font-weight:600;display:grid;place-items:center;z-index:60;pointer-events:none}
+@media(max-height:700px){#tl{height:188px}#tV .lane{height:62px!important}.clip{height:54px}.play{padding:3px 12px}}
 @media(max-width:1100px){main{grid-template-columns:270px minmax(0,1fr) 250px}#saved{display:none}.f.sl{grid-template-columns:70px 1fr 54px}}
 @media(max-width:800px){
   body{height:auto;overflow:auto;display:block}
@@ -470,10 +471,17 @@ async function makeThumbs(m,v){
     m.thumbs.push({t,u:shrink(v,m.w,m.h)});if(i===0||i===n-1||i%5===4){renderTimeline();if(tab==="media")renderLeft()}}}catch{}
   v.removeAttribute("src");v.load()}
 
+// 못 읽은 파일이 아이폰 기본 형식이면 해결 방법을 알려 줌
+async function whyFailed(f){
+  if(/\.hei[cf]$/i.test(f.name)||/hei[cf]/.test(f.type))return"iphone";
+  if(kindOf(f)!=="video")return"";
+  try{const td=new TextDecoder("latin1"),n=4*1048576;
+    for(const part of [f.slice(0,n),f.slice(Math.max(0,f.size-n))])if(/hvc1|hev1|dvh1|dvhe/.test(td.decode(await part.arrayBuffer())))return"iphone"}catch{}
+  return""}
 const newClip=m=>({id:uid(),mediaId:m.id,type:m.type,in:0,out:m.type==="image"?4:m.dur,speed:1,volume:1,filter:"none",bright:100,fit:"contain",rot:0,tr:"none",zoom:m.type==="image"});
 const addFiles=exclusive(async files=>{
   files=[...files];if(!files.length||exporting)return;
-  pause();await startFresh();let ok=0,bad=[],last;toast("파일을 읽고 있어요…",null,null,60000);
+  pause();await startFresh();let ok=0,bad=[],why="",last;toast("파일을 읽고 있어요…",null,null,60000);
   for(const f of files){
     const type=kindOf(f);
     try{if(!type)throw 0;
@@ -481,10 +489,11 @@ const addFiles=exclusive(async files=>{
       if(type==="audio"){setMusic(m.id);continue}
       if(!P.clips.length){P.ratio=m.h>m.w*1.1?"9:16":"16:9"}
       last=newClip(m);P.clips.push(last)
-    }catch{bad.push(f.name)}}
+    }catch{bad.push(f.name);why||=await whyFailed(f)}}
   if(last){sel={kind:"clip",id:last.id};T=startOf(P.clips.length-1)}
   commit();if(last)fit();
-  if(bad.length)toast(`"${bad[0]}"${bad.length>1?` 외 ${bad.length-1}개`:""} 파일을 읽지 못했어요. MP4 영상, JPG 사진, MP3 음악으로 바꿔서 넣어 보세요.`,null,null,8000);
+  if(why)toast(`"${bad[0]}"${bad.length>1?` 외 ${bad.length-1}개`:""}은(는) 아이폰 고효율 형식이라 이 브라우저에서 열 수 없어요. 아이폰의 설정 → 카메라 → 포맷에서 '높은 호환성'으로 바꿔 다시 찍거나, MP4·JPG로 변환해서 넣어 주세요.`,null,null,15000);
+  else if(bad.length)toast(`"${bad[0]}"${bad.length>1?` 외 ${bad.length-1}개`:""} 파일을 읽지 못했어요. MP4 영상, JPG 사진, MP3 음악으로 바꿔서 넣어 보세요.`,null,null,8000);
   else toast(ok>1?`${ok}개를 넣었어요. 조각을 끌어서 순서를 바꿀 수 있어요.`:"넣었어요.")});
 function setMusic(id){P.music={mediaId:id,volume:P.clips.some(c=>c.type==="video")?.4:.8,offset:0,fade:true};sel={kind:"music"}}
 async function builtin(k){
